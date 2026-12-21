@@ -1,0 +1,231 @@
+import { CATEGORY_META } from "./catalog-meta.js";
+import { getCartSummary } from "./cart.js";
+
+const moneyFormatter = new Intl.NumberFormat("ru-RU", {
+  style: "currency",
+  currency: "RUB",
+  maximumFractionDigits: 0,
+});
+
+const filtersForm = document.querySelector("#catalog-filters");
+const productTemplate = document.querySelector("#product-card-template");
+const cartItemTemplate = document.querySelector("#cart-item-template");
+
+export const ui = {
+  filtersForm,
+  promoForm: document.querySelector("#promo-form"),
+  search: document.querySelector("#catalog-query"),
+  category: document.querySelector("#catalog-category"),
+  onlyInStock: document.querySelector("#only-in-stock"),
+  sort: document.querySelector("#catalog-sort"),
+  resetFilters: document.querySelector("#reset-filters"),
+  requestPath: document.querySelector("#request-path"),
+  networkStatus: document.querySelector("#network-status"),
+  loadedStatus: document.querySelector("#loaded-status"),
+  catalogRuntime: document.querySelector("#catalog-runtime"),
+  catalogIdle: document.querySelector("#catalog-idle"),
+  catalogLoading: document.querySelector("#catalog-loading"),
+  catalogError: document.querySelector("#catalog-error"),
+  catalogErrorMessage: document.querySelector("#catalog-error-message"),
+  catalogRetry: document.querySelector("#catalog-retry"),
+  catalogEmpty: document.querySelector("#empty-state"),
+  grid: document.querySelector("#catalog-grid"),
+  catalogCount: document.querySelector("#summary-count"),
+  catalogLoaded: document.querySelector("#summary-loaded"),
+  catalogRating: document.querySelector("#summary-rating"),
+  paginationPanel: document.querySelector("#pagination-panel"),
+  paginationCaption: document.querySelector("#pagination-caption"),
+  loadMore: document.querySelector("#load-more"),
+  loadMoreLabel: document.querySelector('#load-more [data-field="label"]'),
+  loadMoreSpinner: document.querySelector('#load-more [data-field="spinner"]'),
+  loadMoreError: document.querySelector("#load-more-error"),
+  loadMoreErrorMessage: document.querySelector("#load-more-error-message"),
+  loadMoreRetry: document.querySelector("#load-more-retry"),
+  headerCartCount: document.querySelector("#header-cart-count"),
+  cartItemsCount: document.querySelector("#cart-items-count"),
+  cartRestoreStatus: document.querySelector("#cart-restore-status"),
+  cartList: document.querySelector("#cart-list"),
+  cartEmpty: document.querySelector("#cart-empty"),
+  cartSubtotal: document.querySelector("#cart-subtotal"),
+  cartDiscountRow: document.querySelector("#cart-discount-row"),
+  cartDiscount: document.querySelector("#cart-discount"),
+  cartTotal: document.querySelector("#cart-total"),
+  promoCurrent: document.querySelector("#promo-current"),
+  promoMessage: document.querySelector("#promo-message"),
+  clearCart: document.querySelector("#clear-cart"),
+  apiScenario: document.querySelector("#api-scenario"),
+  liveStatus: document.querySelector("#live-status"),
+};
+
+function formatMoney(value) {
+  return moneyFormatter.format(value);
+}
+
+export function renderCategoryOptions(categories) {
+  const previousValue = ui.category.value;
+  const dynamicOptions = categories.map((category) => {
+    const option = document.createElement("option");
+    option.value = category.value;
+    option.textContent = `${category.label} · ${category.count}`;
+    return option;
+  });
+
+  ui.category.replaceChildren(
+    Object.assign(document.createElement("option"), {
+      value: "all",
+      textContent: "Все категории",
+    }),
+    ...dynamicOptions,
+  );
+
+  ui.category.value = categories.some(
+    (category) => category.value === previousValue,
+  )
+    ? previousValue
+    : "all";
+}
+
+// ПЕРЕНОС из 3.4: readCatalogOptions() — добавьте export.
+export function readCatalogOptions() {
+  throw new Error("Перенесите readCatalogOptions() из задания 3.4");
+}
+
+// ПЕРЕНОС из 3.4: syncFilterControls() — добавьте export.
+export function syncFilterControls(filters) {
+  throw new Error("Перенесите syncFilterControls() из задания 3.4");
+}
+
+function createTag(tag) {
+  const item = document.createElement("li");
+  item.className = "product-card__tag";
+  item.textContent = tag;
+  return item;
+}
+
+// ПЕРЕНОС из 3.4: createProductCard() — с доработкой (TASK.md, шаг 0).
+function createProductCard(product, cart) {
+  throw new Error("Перенесите createProductCard() из задания 3.4");
+}
+
+// ПЕРЕНОС из 3.4: createCartItem() — с доработкой (TASK.md, шаг 0).
+function createCartItem(cartItem) {
+  throw new Error("Перенесите createCartItem() из задания 3.4");
+}
+
+function renderNetwork(catalog) {
+  ui.requestPath.textContent = catalog.requestPath || "ещё не выполнялся";
+  ui.requestPath.title = catalog.requestPath;
+
+  if (catalog.status === "loading") {
+    ui.networkStatus.textContent = "загрузка первой страницы";
+  } else if (catalog.isLoadingMore) {
+    ui.networkStatus.textContent = "загрузка следующей страницы";
+  } else if (catalog.status === "error") {
+    ui.networkStatus.textContent = "ошибка запроса";
+  } else if (catalog.status === "empty") {
+    ui.networkStatus.textContent = "успешно · пустой результат";
+  } else if (catalog.status === "success") {
+    ui.networkStatus.textContent = "успешно";
+  } else {
+    ui.networkStatus.textContent = "ожидание";
+  }
+
+  ui.loadedStatus.textContent = `${catalog.items.length} из ${catalog.totalItems}`;
+}
+
+// ПЕРЕНОС из 3.4: renderCatalog() — только создание карточек (TASK.md, шаг 0).
+function renderCatalog(items, cart) {
+  throw new Error("Перенесите renderCatalog() из задания 3.4");
+}
+
+function renderCatalogView(catalog, cart) {
+  const isIdle = catalog.status === "idle";
+  const isLoading = catalog.status === "loading";
+  const isError = catalog.status === "error";
+  const isEmpty = catalog.status === "empty";
+  const isSuccess = catalog.status === "success";
+
+  ui.catalogRuntime.setAttribute(
+    "aria-busy",
+    String(isLoading || catalog.isLoadingMore),
+  );
+  ui.catalogIdle.hidden = !isIdle;
+  ui.catalogLoading.hidden = !isLoading;
+  ui.catalogError.hidden = !isError;
+  ui.catalogEmpty.hidden = !isEmpty;
+  ui.grid.hidden = !isSuccess;
+
+  if (isError) {
+    ui.catalogErrorMessage.textContent = catalog.error;
+  }
+
+  if (isSuccess) {
+    renderCatalog(catalog.items, cart);
+  } else if (!catalog.isLoadingMore) {
+    ui.grid.replaceChildren();
+  }
+
+  const hasCatalogData = isSuccess && catalog.totalItems > 0;
+  ui.paginationPanel.hidden = !hasCatalogData;
+
+  if (hasCatalogData) {
+    ui.paginationCaption.textContent = catalog.hasNextPage
+      ? `Загружено ${catalog.items.length} из ${catalog.totalItems}. Страница ${catalog.page} из ${catalog.totalPages}.`
+      : `Все ${catalog.totalItems} товаров загружены.`;
+    ui.loadMore.hidden = !catalog.hasNextPage;
+    ui.loadMore.disabled = catalog.isLoadingMore;
+    ui.loadMoreLabel.textContent = catalog.isLoadingMore
+      ? "Загружаем…"
+      : "Загрузить ещё";
+    ui.loadMoreSpinner.hidden = !catalog.isLoadingMore;
+  }
+
+  ui.loadMoreError.hidden = !catalog.loadMoreError;
+  ui.loadMoreErrorMessage.textContent =
+    catalog.loadMoreError ?? "Следующую страницу загрузить не удалось.";
+
+  if (catalog.summary) {
+    ui.catalogCount.textContent = String(catalog.summary.count);
+    ui.catalogLoaded.textContent = String(catalog.items.length);
+    ui.catalogRating.textContent =
+      catalog.summary.averageRating === 0
+        ? "—"
+        : catalog.summary.averageRating.toFixed(1);
+  } else {
+    ui.catalogCount.textContent = "—";
+    ui.catalogLoaded.textContent = "—";
+    ui.catalogRating.textContent = "—";
+  }
+}
+
+// ПЕРЕНОС из 3.4: renderCart() — без изменений.
+function renderCart(cart) {
+  throw new Error("Перенесите renderCart() из задания 3.4");
+}
+
+function renderCartStatus(cartStatus) {
+  if (cartStatus === "loading") {
+    ui.cartRestoreStatus.hidden = false;
+    ui.cartRestoreStatus.textContent = "Восстанавливаем сохранённые товары…";
+  } else if (cartStatus === "error") {
+    ui.cartRestoreStatus.hidden = false;
+    ui.cartRestoreStatus.textContent =
+      "Сохранённую корзину восстановить не удалось. Начата новая.";
+  } else {
+    ui.cartRestoreStatus.hidden = true;
+  }
+}
+
+export function render(state) {
+  renderNetwork(state.catalog);
+  renderCatalogView(state.catalog, state.cart);
+  renderCart(state.cart);
+  renderCartStatus(state.cartStatus);
+}
+
+export function announce(message) {
+  ui.liveStatus.textContent = "";
+  requestAnimationFrame(() => {
+    ui.liveStatus.textContent = message;
+  });
+}
