@@ -72,11 +72,129 @@ function getRequestParams(page) {
 async function loadCatalog({ mode = "replace" } = {}) {
   // TODO: реализуйте единый lifecycle для первой загрузки и догрузки.
   // Контракт состояний и результата API описан в TASK.md.
-  console.log("loadCatalog() получил режим:", mode);
-  console.log("Текущие фильтры:", state.filters);
-  console.log("Текущее состояние каталога:", state.catalog);
+  const isAppend = mode === "append";
+
+  if (
+    isAppend &&
+    (!state.catalog.hasNextPage || state.catalog.isLoadingMore)
+  ) {
+    return;
+  }
+
+  catalogRequestController?.abort();
+
+  const controller = new AbortController();
+  catalogRequestController = controller;
+
+  const page = isAppend ? state.catalog.page + 1 : 1;
+  const requestParams = getRequestParams(page);
+  const requestUrl = createProductsUrl(requestParams);
+  const requestPath = `${requestUrl.pathname}${requestUrl.search}`;
+
+  if (isAppend) {
+    state = {
+      ...state,
+      catalog: {
+        ...state.catalog,
+        isLoadingMore: true,
+        loadMoreError: null,
+        requestPath,
+      },
+    };
+  } else {
+    state = {
+      ...state,
+      catalog: {
+        ...state.catalog,
+        status: "loading",
+        items: [],
+        summary: null,
+        page: 0,
+        error: null,
+        isLoadingMore: false,
+        loadMoreError: null,
+        requestPath,
+      },
+    };
+  }
 
   render(state);
+
+  try {
+    const result = await getProducts({
+      ...requestParams,
+      signal: controller.signal,
+    });
+
+    if (catalogRequestController !== controller) {
+      return;
+    }
+
+    const items = isAppend
+      ? [...state.catalog.items, ...result.items]
+      : result.items;
+
+    state = {
+      ...state,
+      catalog: {
+        ...state.catalog,
+        status: items.length === 0 ? "empty" : "success",
+        items,
+        summary: result.summary,
+        page: result.pagination.page,
+        totalPages: result.pagination.totalPages,
+        totalItems: result.pagination.totalItems,
+        hasNextPage: result.pagination.hasNextPage,
+        error: null,
+        isLoadingMore: false,
+        loadMoreError: null,
+        requestPath,
+      },
+    };
+    render(state);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      return;
+    }
+
+    if (catalogRequestController !== controller) {
+      return;
+    }
+
+    if (isAppend) {
+      state = {
+        ...state,
+        catalog: {
+          ...state.catalog,
+          isLoadingMore: false,
+          loadMoreError: getErrorMessage(error),
+        },
+      };
+    } else {
+      state = {
+        ...state,
+        catalog: {
+          ...state.catalog,
+          status: "error",
+          items: [],
+          summary: null,
+          page: 0,
+          totalPages: 0,
+          totalItems: 0,
+          hasNextPage: false,
+          error: getErrorMessage(error),
+          isLoadingMore: false,
+          loadMoreError: null,
+        },
+      };
+    }
+
+    render(state);
+  } finally {
+    if (catalogRequestController === controller) {
+      catalogRequestController = null;
+    }
+  }
 }
 
 const debouncedReloadCatalog = debounce(() => {
@@ -108,6 +226,7 @@ function commitCart(nextCart, message) {
   };
 
   // ПЕРЕНОС из 3.4: сохраните state.cart через writeCartSnapshot().
+  writeCartSnapshot(state.cart);
   render(state);
   announce(message);
 }
@@ -115,49 +234,152 @@ function commitCart(nextCart, message) {
 function handleSearchInput() {
   // TODO: прочитайте форму, обновите filters и URL через replaceState(),
   // отмените выполняющийся запрос и вызовите debouncedReloadCatalog().
-  const event = "input";
-  console.log("Событие поиска:", event, readCatalogOptions());
+  commitFilters(readCatalogOptions(), "replace", { debounced: true });
 }
 
 // ПЕРЕНОС из 3.4: handleDiscreteFilterChange() — без изменений.
 function handleDiscreteFilterChange() {
-  throw new Error("Перенесите handleDiscreteFilterChange() из задания 3.4");
+  commitFilters(readCatalogOptions(), "push");
 }
 
 // ПЕРЕНОС из 3.4: handleResetFilters() — форма теперь ui.filtersForm.
 function handleResetFilters() {
-  throw new Error("Перенесите handleResetFilters() из задания 3.4");
+  ui.filtersForm.reset();
+  commitFilters({ ...DEFAULT_FILTERS }, "push");
 }
 
 // ПЕРЕНОС из 3.4: handlePopState() — вместо render() загрузите каталог заново (TASK.md, шаг 0).
 function handlePopState() {
-  throw new Error("Перенесите handlePopState() из задания 3.4");
+  state = {
+    ...state,
+    filters: readFiltersFromUrl(
+      new URL(window.location.href),
+      availableCategories,
+    ),
+  };
+
+  syncFilterControls(state.filters);
+  loadCatalog({ mode: "replace" });
 }
 
 function handleLoadMore() {
   // TODO: проверьте hasNextPage и isLoadingMore,
   // затем вызовите loadCatalog({ mode: "append" }).
-  console.log("Пагинация:", state.catalog);
+  if (!state.catalog.hasNextPage || state.catalog.isLoadingMore) {
+    return;
+  }
+
+  loadCatalog({ mode: "append" });
 }
 
 // ПЕРЕНОС из 3.4: handleCatalogClick() — товар ищется в state.catalog.items.
 function handleCatalogClick(event) {
-  throw new Error("Перенесите handleCatalogClick() из задания 3.4");
+  if (!(event.target instanceof Element)) {
+    return;
+  }
+
+  const actionButton = event.target.closest('[data-action="add-to-cart"]');
+
+  if (!actionButton) {
+    return;
+  }
+
+  const productCard = actionButton.closest("[data-product-id]");
+
+  if (!productCard) {
+    return;
+  }
+
+  const productId = Number(productCard.dataset.productId);
+  const product = state.catalog.items.find((item) => item.id === productId);
+
+  if (!product || product.stock === 0) {
+    return;
+  }
+
+  const nextCart = addItem(state.cart, product);
+  commitCart(nextCart, `${product.title} добавлен в корзину`);
 }
 
 // ПЕРЕНОС из 3.4: handleCartClick() — без изменений.
 function handleCartClick(event) {
-  throw new Error("Перенесите handleCartClick() из задания 3.4");
+  if (!(event.target instanceof Element)) {
+    return;
+  }
+
+  const actionButton = event.target.closest("[data-action]");
+
+  if (!actionButton) {
+    return;
+  }
+
+  const cartElement = actionButton.closest("[data-product-id]");
+
+  if (!cartElement) {
+    return;
+  }
+
+  const productId = Number(cartElement.dataset.productId);
+  const cartItem = state.cart.items.find((item) => item.productId === productId);
+
+  if (!cartItem) {
+    return;
+  }
+
+  const action = actionButton.dataset.action;
+  let nextCart = state.cart;
+  let message = "";
+
+  if (action === "increase-quantity") {
+    nextCart = changeQuantity(state.cart, productId, cartItem.quantity + 1);
+    message = `Количество ${cartItem.title} увеличено`;
+  } else if (action === "decrease-quantity") {
+    nextCart = changeQuantity(state.cart, productId, cartItem.quantity - 1);
+    message =
+      cartItem.quantity === 1
+        ? `${cartItem.title} удалён из корзины`
+        : `Количество ${cartItem.title} уменьшено`;
+  } else if (action === "remove-item") {
+    nextCart = removeItem(state.cart, productId);
+    message = `${cartItem.title} удалён из корзины`;
+  } else {
+    return;
+  }
+
+  commitCart(nextCart, message);
 }
 
 // ПЕРЕНОС из 3.4: handlePromoSubmit() — форма теперь ui.promoForm.
 function handlePromoSubmit(event) {
-  throw new Error("Перенесите handlePromoSubmit() из задания 3.4");
+  event.preventDefault();
+
+  const formData = new FormData(ui.promoForm);
+  const values = Object.fromEntries(formData);
+  const nextCart = applyPromoCode(state.cart, values.promoCode);
+
+  if (nextCart.promoCode) {
+    commitCart(nextCart, `Промокод ${nextCart.promoCode} применён`);
+    ui.promoMessage.textContent = `Промокод ${nextCart.promoCode} применён.`;
+    ui.promoMessage.dataset.state = "success";
+    return;
+  }
+
+  commitCart(nextCart, "Промокод не найден");
+  ui.promoMessage.textContent = "Промокод не найден.";
+  ui.promoMessage.dataset.state = "error";
 }
 
 // ПЕРЕНОС из 3.4: handleClearCart() — форма теперь ui.promoForm.
 function handleClearCart() {
-  throw new Error("Перенесите handleClearCart() из задания 3.4");
+  const nextCart = {
+    items: [],
+    promoCode: null,
+  };
+
+  ui.promoForm.reset();
+  ui.promoMessage.textContent = "";
+  delete ui.promoMessage.dataset.state;
+  commitCart(nextCart, "Корзина очищена");
 }
 
 function handleScenarioChange() {
@@ -250,6 +472,10 @@ ui.sort.addEventListener("change", handleDiscreteFilterChange);
 ui.resetFilters.addEventListener("click", handleResetFilters);
 // ПЕРЕНОС из 3.4: четыре listeners каталога, корзины, промокода и очистки.
 // Форма промокода теперь ui.promoForm.
+ui.grid.addEventListener("click", handleCatalogClick);
+ui.cartList.addEventListener("click", handleCartClick);
+ui.promoForm.addEventListener("submit", handlePromoSubmit);
+ui.clearCart.addEventListener("click", handleClearCart);
 ui.catalogRetry.addEventListener("click", () => loadCatalog({ mode: "replace" }));
 ui.loadMore.addEventListener("click", handleLoadMore);
 ui.loadMoreRetry.addEventListener("click", handleLoadMore);
